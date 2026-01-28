@@ -1,0 +1,73 @@
+===============================================================================
+MCP-NETSIM - TEST INSTRUCTIONS
+===============================================================================
+
+STEP 1: Install Dependencies
+-----------------------------
+pip install -r requirements.txt
+
+STEP 2: Verify Installation
+----------------------------
+python check_setup.py
+
+STEP 3: Run Unit Tests
+-----------------------
+pytest tests/ -v
+
+Expected: 17 tests pass, coverage ~28%
+
+STEP 4: Test CLI Help
+----------------------
+python main.py --help
+
+Expected: Help message displayed without errors
+
+STEP 5: Run Normal Scenario
+----------------------------
+python main.py --scenario normal
+
+Expected: Simulation completes, generates results in results/data/
+
+STEP 6: Run Streamlit Interface
+--------------------------------
+streamlit run app.py
+
+Expected: Web interface opens at http://localhost:8501
+
+STEP 7: Test Different Scenarios
+---------------------------------
+python main.py --scenario congestion
+python main.py --scenario renewable_heavy
+python main.py --scenario n1_outage
+
+Expected: All scenarios complete without crashes
+
+STEP 8: Test Multi-timestep Simulation
+---------------------------------------
+python main.py --scenario normal --multi-timestep --hours 24
+
+Expected: 24-hour simulation completes, results saved to results/data/normal_multistep/
+
+===============================================================================
+VERIFICATION CHECKLIST
+===============================================================================
+
+[✓] All 17 unit tests pass
+[✓] No argparse conflicts (main.py --help works)
+[✓] get_voltage_profile method fixed
+[✓] Simulation completes without infeasibility errors
+[✓] Market optimization succeeds
+[✓] Power flow analysis runs
+[✓] Results exported to CSV/Excel
+[✓] Visualizations generated
+
+===============================================================================
+KNOWN BEHAVIOR
+===============================================================================
+
+- Coupling may not converge in 20 iterations (normal for complex networks)
+- Minor line congestions (<105%) are acceptable
+- PyPSA warnings about undefined carriers are normal (cosmetic only)
+- Numba warnings can be ignored (performance optimization)
+
+===============================================================================

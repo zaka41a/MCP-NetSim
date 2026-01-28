@@ -1092,7 +1092,7 @@ importer = DataImporter()
 # Load IEEE 30-bus network
 network_30 = importer.import_from_csv("data/networks/ieee30")
 
-# Load renewabthe profilees
+# Load renewable profiles
 import pandas as pd
 renewables = pd.read_csv("data/profiles/renewable_summer.csv")
 

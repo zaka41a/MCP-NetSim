@@ -177,14 +177,14 @@ def run_multi_timestep_scenario(scenario_name: str = 'normal', n_hours: int = 24
     
     # 8. Export
     if save_results:
-        results_export = ResultsExport(output_dir=f"results/data/{scenario_name}_multitstep")
+        results_export = ResultsExport(output_dir=f"results/data/{scenario_name}_multistep")
         export_path = results_export.export_multi_timestep_results(results_df)
         print(f"\n✓ Results multi-timestep exportés dans {export_path}")
-        
+
         # Visualisation
-        visualizer = Visualizer(output_dir=f"results/plots/{scenario_name}_multitstep")
+        visualizer = Visualizer(output_dir=f"results/plots/{scenario_name}_multistep")
         visualizer.plot_multi_timestep_results(results_df)
-        print(f"✓ Graphiques sauvegardés dans results/plots/{scenario_name}_multitstep/")
+        print(f"✓ Graphiques sauvegardés dans results/plots/{scenario_name}_multistep/")
     
     return results_df
 
@@ -207,7 +207,7 @@ def main():
         help='Exécuter une simulation multi-timestep'
     )
     parser.add_argument(
-        '--hours', '-h',
+        '--hours', '-H',
         type=int,
         default=24,
         help='Nombre d\'heures pour simulation multi-timestep'

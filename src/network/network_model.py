@@ -212,29 +212,29 @@ class NetworkModel:
         
         return pd.DataFrame(line_loading)
     
-    def get_voltage_profilee(self) -> pd.DataFrame:
+    def get_voltage_profile(self) -> pd.DataFrame:
         """
-        Get voltage profilee of all buses
-        
+        Get voltage profile of all buses
+
         Returns:
             DataFrame with columns: bus_idx, vm_pu, vm_kv, vn_kv
         """
         # Check if power flow results exist
         if not hasattr(self.net, 'res_bus') or len(self.net.res_bus) == 0:
             return pd.DataFrame()
-        
-        voltage_profilee = []
+
+        voltage_profile = []
         for idx in self.net.bus.index:
             vm_pu = self.net.res_bus.loc[idx, 'vm_pu'] if idx in self.net.res_bus.index else 1.0
             vn_kv = self.net.bus.loc[idx, 'vn_kv']
-            voltage_profilee.append({
+            voltage_profile.append({
                 'bus_idx': idx,
                 'vm_pu': vm_pu,
                 'vm_kv': vm_pu * vn_kv,
                 'vn_kv': vn_kv
             })
-        
-        return pd.DataFrame(voltage_profilee)
+
+        return pd.DataFrame(voltage_profile)
     
     def detect_congestion(self, threshold_percent: float = 90.0) -> List[Tuple[int, int, float]]:
         """
@@ -259,20 +259,20 @@ class NetworkModel:
     def detect_voltage_violations(self, v_min: float = 0.95, v_max: float = 1.05) -> List[Tuple[int, float]]:
         """
         Detect the violations de voltage
-        
+
         Args:
             v_min: Tension minimale acceptable (pu)
             v_max: Tension maximale acceptable (pu)
-            
+
         Returns:
             List de tuples (bus_idx, vm_pu) for the buses avec violations
         """
-        voltage_profilee = self.get_voltage_profilee()
-        if voltage_profilee.empty:
+        voltage_profile = self.get_voltage_profile()
+        if voltage_profile.empty:
             return []
-        
-        violations = voltage_profilee[
-            (voltage_profilee['vm_pu'] < v_min) | (voltage_profilee['vm_pu'] > v_max)
+
+        violations = voltage_profile[
+            (voltage_profile['vm_pu'] < v_min) | (voltage_profile['vm_pu'] > v_max)
         ]
         return [
             (int(row['bus_idx']), row['vm_pu'])
@@ -331,7 +331,7 @@ class NetworkModel:
             return {'converged': False}
         
         line_loading = self.get_line_loading()
-        voltage_profilee = self.get_voltage_profilee()
+        voltage_profile = self.get_voltage_profile()
         congested_lines = self.detect_congestion()
         voltage_violations = self.detect_voltage_violations()
         
@@ -346,6 +346,6 @@ class NetworkModel:
             'n_congested_lines': len(congested_lines),
             'n_voltage_violations': len(voltage_violations),
             'max_line_loading_percent': line_loading['loading_percent'].max() if not line_loading.empty else 0,
-            'min_voltage_pu': voltage_profilee['vm_pu'].min() if not voltage_profilee.empty else 1.0,
-            'max_voltage_pu': voltage_profilee['vm_pu'].max() if not voltage_profilee.empty else 1.0,
+            'min_voltage_pu': voltage_profile['vm_pu'].min() if not voltage_profile.empty else 1.0,
+            'max_voltage_pu': voltage_profile['vm_pu'].max() if not voltage_profile.empty else 1.0,
         }

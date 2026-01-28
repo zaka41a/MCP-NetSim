@@ -19,7 +19,7 @@ class CouplingLogic:
     def __init__(self, network_model: NetworkModel, market_model: MarketModel):
         """
         Initialize the coupling logic
-        
+
         Args:
             network_model: Pandapower network model
             market_model: PyPSA market model
@@ -28,9 +28,10 @@ class CouplingLogic:
         self.market_model = market_model
         self.max_iterations = 20
         self.convergence_tolerance = 1e-3
-        self.congestion_threshold = 98.0  # Line loading threshold (%) - relaxed for realistic convergence
+        self.congestion_threshold = 100.0  # Line loading threshold (%) - start at 100% capacity
         self.voltage_min = 0.95
         self.voltage_max = 1.05
+        self.relaxation_factor = 1.1  # Allow 10% overload before applying constraints
     
     def solve_coupled_problem(self, initial_loads: Optional[Dict[int, Tuple[float, float]]] = None,
                               verbose: bool = True) -> Dict[str, Any]:
@@ -77,22 +78,54 @@ class CouplingLogic:
             if verbose:
                 print(f"\n--- Itération {iteration} ---")
             
-            # Étape 1: Solve le MCP dans PyPSA
+            # Step 1: Solve MCP in PyPSA
             additional_constraints = {'line_limits': line_constraints} if line_constraints else None
             market_result = self.market_model.solve_market_clearing(additional_constraints)
-            
+
             if not market_result['success']:
                 if verbose:
-                    print(f"Échec de optimization of the market: {market_result.get('error', 'Unknown error')}")
-                return {
-                    'converged': False,
-                    'iterations': iteration,
-                    'error': market_result.get('error', 'Market optimization failed'),
-                    'generation_schedule': {},
-                    'lmps': {},
-                    'network_summary': {},
-                    'violations': []
-                }
+                    print(f"⚠️  Market optimization failed: {market_result.get('error', 'Unknown error')}")
+
+                # If infeasible and we have line constraints, try relaxing them
+                if line_constraints and 'infeasible' in market_result.get('error', '').lower():
+                    if verbose:
+                        print(f"  → Relaxing line constraints by {self.relaxation_factor:.0%} and retrying...")
+
+                    # Relax all line constraints by relaxation_factor
+                    relaxed_constraints = {
+                        k: v * self.relaxation_factor for k, v in line_constraints.items()
+                    }
+                    market_result = self.market_model.solve_market_clearing({'line_limits': relaxed_constraints})
+
+                    if market_result['success']:
+                        if verbose:
+                            print(f"  ✓ Market optimization succeeded with relaxed constraints")
+                        # Update line_constraints with relaxed values
+                        line_constraints = relaxed_constraints
+                    else:
+                        # Still failed, give up on this iteration
+                        if verbose:
+                            print(f"  ✗ Market still infeasible after relaxation")
+                        return {
+                            'converged': False,
+                            'iterations': iteration,
+                            'error': market_result.get('error', 'Market optimization failed'),
+                            'generation_schedule': {},
+                            'lmps': {},
+                            'network_summary': {},
+                            'violations': []
+                        }
+                else:
+                    # No line constraints or other error, cannot recover
+                    return {
+                        'converged': False,
+                        'iterations': iteration,
+                        'error': market_result.get('error', 'Market optimization failed'),
+                        'generation_schedule': {},
+                        'lmps': {},
+                        'network_summary': {},
+                        'violations': []
+                    }
             
             if verbose:
                 total_cost = market_result.get('total_cost', 0.0)
@@ -148,24 +181,35 @@ class CouplingLogic:
                     else:
                         print(f"✓ Convergence achieved: {len(congested_lines)} minor congestions accepted")
             else:
-                # Adjust the constraints de lines for prochaine itération
+                # Adjust line constraints for next iteration
                 line_loading = self.network_model.get_line_loading()
                 for _, row in line_loading.iterrows():
                     from_bus = int(row['from_bus'])
                     to_bus = int(row['to_bus'])
                     loading_percent = row['loading_percent']
                     max_i_ka = row['max_i_ka']
-                    
-                    # If the line is surchargée, réduire sa capacity
+
+                    # If line is overloaded, reduce capacity gradually
                     if loading_percent > self.congestion_threshold:
-                        # Réduire the capacity à 95% du loadment actuel pour sécurité
-                        current_flow_mva = row['current_ka'] * self.network_model.net.bus.loc[
-                            from_bus, 'vn_kv'] * np.sqrt(3) / 1000
-                        new_limit = current_flow_mva * 0.95
-                        line_constraints[(from_bus, to_bus)] = new_limit
-                        
-                        if verbose:
-                            print(f"  → Ligne {from_bus}-{to_bus}: limite réduite à {new_limit:.2f} MVA")
+                        # Get voltage of bus
+                        vn_kv = self.network_model.net.bus.loc[from_bus, 'vn_kv']
+
+                        # Calculate current power flow in MVA
+                        current_flow_mva = row['current_ka'] * vn_kv * np.sqrt(3)
+
+                        # Calculate nominal capacity
+                        nominal_capacity_mva = max_i_ka * vn_kv * np.sqrt(3)
+
+                        # Set new limit to nominal capacity (not current flow)
+                        # This enforces the actual thermal limit instead of penalizing based on current flow
+                        new_limit = nominal_capacity_mva
+
+                        # Only add constraint if not already present or if we need to tighten it
+                        if (from_bus, to_bus) not in line_constraints or line_constraints[(from_bus, to_bus)] > new_limit:
+                            line_constraints[(from_bus, to_bus)] = new_limit
+
+                            if verbose:
+                                print(f"  → Line {from_bus}-{to_bus}: limit set to {new_limit:.2f} MVA (loading: {loading_percent:.1f}%)")
         
         # Results finaux
         network_summary = self.network_model.get_network_summary()

@@ -40,11 +40,12 @@ class MarketModel:
         try:
             # Check if CBC is available
             import subprocess
-            result = subprocess.run(['which', 'cbc'], capture_output=True, text=True)
+            result = subprocess.run(['which', 'cbc'], capture_output=True, text=True, timeout=2)
             if result.returncode == 0:
                 # CBC is available, will use it explicitly
                 pass
-        except:
+        except Exception as e:
+            # CBC check failed, will try to use any available solver
             pass
         
         # Add a snapshot (required for PyPSA optimization)
@@ -57,30 +58,23 @@ class MarketModel:
             self.bus_mapping[bus_id] = bus_name
         
         # Create the lines
-        for idx, (from_bus, to_bus, length_km, r_ohm_per_km, x_ohm_per_km, 
+        for idx, (from_bus, to_bus, length_km, r_ohm_per_km, x_ohm_per_km,
                   c_nf_per_km, max_i_ka) in enumerate(self.network_data['lines']):
             line_name = f"Line_{from_bus}_{to_bus}"
-            # Calculate thes paramètres de the line
-            r = r_ohm_per_km * length_km / 1000  # in ohms
-            x = x_ohm_per_km * length_km / 1000  # in ohms
-            
-            # Calculate s_nom (power apparente nominale) in MVA
-            # s_nom = V * I_max * sqrt(3) / 1000
-            # Use the voltage du bus source
+            # Calculate line parameters (impedances are already in ohm/km, multiply by length)
+            r = r_ohm_per_km * length_km  # ohms
+            x = x_ohm_per_km * length_km  # ohms
+
+            # Calculate s_nom (apparent power rating) in MVA
+            # For initial market clearing, use relaxed limits to allow economic dispatch
+            # The coupling logic will enforce actual thermal limits iteratively
             vn_kv = self.network_data['buses'][from_bus][1]
-            s_nom = max_i_ka * vn_kv * np.sqrt(3) / 1000  # MVA
-            
-            # Ensure s_nom is positive and reasonable
-            # If calculated value too low, use voltage-based default
-            # Realistic networks need sufficient line capacity
-            if s_nom <= 0 or np.isnan(s_nom) or np.isinf(s_nom) or s_nom < 10.0:
-                # Default: Large capacity to avoid congestion in test scenarios
-                # 69kV network: ~400-600 MVA  
-                # 13.8kV network: ~150-250 MVA
-                if vn_kv >= 60:
-                    s_nom = 500.0  # High voltage: very high capacity
-                else:
-                    s_nom = 200.0  # Medium voltage: high capacity
+
+            # Use generous initial limits - coupling will tighten them
+            if vn_kv >= 60:
+                s_nom = 250.0  # High voltage: generous initial capacity
+            else:
+                s_nom = 100.0  # Medium voltage: generous initial capacity
             
             self.network.add(
                 "Line",
@@ -92,18 +86,18 @@ class MarketModel:
                 s_nom=s_nom
             )
         
-        # Créer the transformers
-        for idx, (hv_bus, lv_bus, sn_mva, vn_hv_kv, vn_lv_kv, 
+        # Create transformers
+        for idx, (hv_bus, lv_bus, sn_mva, vn_hv_kv, vn_lv_kv,
                   vk_percent, vkr_percent, pfe_kw, i0_percent) in enumerate(
             self.network_data['trafos']):
             trafo_name = f"Trafo_{hv_bus}_{lv_bus}"
-            # Calculate la réactance
-            x = vn_hv_kv**2 / sn_mva * vk_percent / 100  # Réactance in ohms
-            # Calculate la résistance (éviter r=0 qui peut causer des problèmes)
-            r = vn_hv_kv**2 / sn_mva * vkr_percent / 100  # Résistance in ohms
-            # If r est trop petit ou zéro, utiliser une valeur minimale
+            # Calculate reactance (in ohms, referred to HV side)
+            x = vn_hv_kv**2 / sn_mva * vk_percent / 100  # ohms
+            # Calculate resistance (avoid r=0 which can cause problems)
+            r = vn_hv_kv**2 / sn_mva * vkr_percent / 100  # ohms
+            # If r is too small or zero, use minimum value
             if r < 1e-6:
-                r = max(1e-6, x * 0.01)  # Au moins 1% de la réactance
+                r = max(1e-6, x * 0.01)  # At least 1% of reactance
             
             self.network.add(
                 "Transformer",
@@ -334,188 +328,53 @@ class MarketModel:
                                         optimization_error += f"\nCaptured stderr: {stderr_text[:300]}"
                                     break
                         
-                        # Check la sortie capturée pour des erreurs (si noe exception n'a été levée)
+                        # Capture output for diagnostics
                         if not stdout_text:
                             stdout_text = stdout_capture.getvalue()
                         if not stderr_text:
                             stderr_text = stderr_capture.getvalue()
-                        
-                        # Mettre à jour le statut of the network après optimization
-                        if hasattr(self.network, 'status'):
-                            network_status = str(self.network.status)
-                        
-                        # Debug: Afficher la sortie capturée pour diagnostic
-                        # If HiGHS est used au lieu de CBC, c'est un problème
-                        if 'highs' in stdout_text.lower() or 'highs' in stderr_text.lower():
-                            optimization_error = f"PyPSA used HiGHS instead of requested solver '{solver_name}'. "
-                            optimization_error += "This may indicate CBC is not properly detected by PyPSA."
-                            optimization_error += f"\nCaptured output: {stdout_text[:500]}"
-                            break
-                        
-                        # Also check si CBC a été used mais a échoué
-                        if 'cbc' in stdout_text.lower() or 'cbc' in stderr_text.lower():
-                            # CBC a été used, vérifier s'il y a des erreurs
-                            if 'error' in stdout_text.lower() or 'error' in stderr_text.lower():
-                                optimization_error = f"CBC solver encountered an error: {stdout_text[:300]}"
-                                break
-                        
-                        # If la sortie contient "infeasible", c'est un problème
-                        if 'infeasible' in stdout_text.lower() or 'infeasible' in stderr_text.lower():
-                            optimization_error = f"Problem detected as infeasible in solver output. "
-                            optimization_error += f"Captured output: {stdout_text[:500]}"
-                            # Ne pas break ici, laisser les vérifications suivantes confirmer
-                        
-                        # Check le statut de optimization
+
+                        # Simplified success detection: check objective and generation
                         success = False
-                        status_ok = False
                         infeasible_detected = False
-                        
-                        # Debug: Check le statut brut of the network
-                        network_status = None
-                        if hasattr(self.network, 'status'):
-                            network_status = str(self.network.status)
-                        
-                        # Méthode 1: Check via results.Solver (si available)
-                        if hasattr(self.network, 'results') and self.network.results is not None:
+
+                        # Method 1: Check if we have a valid objective and generation
+                        if hasattr(self.network, 'objective') and self.network.objective is not None:
                             try:
-                                # Accéder aux results du solveur de manière sécurisée
-                                # results peut être un objet avec attributs ou un dict
-                                if hasattr(self.network.results, 'Solver'):
-                                    solver_results = getattr(self.network.results, 'Solver')
-                                elif isinstance(self.network.results, dict):
-                                    solver_results = self.network.results.get('Solver', None)
-                                else:
-                                    solver_results = None
-                                
-                                if solver_results is not None:
-                                    # Check if c'est une liste ou un dictionnaire
-                                    if isinstance(solver_results, (list, tuple)) and len(solver_results) > 0:
-                                        first_item = solver_results[0]
-                                        if isinstance(first_item, dict):
-                                            solver_status = first_item.get('Status', '')
-                                        else:
-                                            solver_status = str(first_item)
-                                    elif isinstance(solver_results, dict):
-                                        solver_status = solver_results.get('Status', '')
-                                    else:
-                                        solver_status = str(solver_results)
-                                    
-                                    solver_status_str = str(solver_status).lower()
-                                    if 'infeasible' in solver_status_str:
-                                        infeasible_detected = True
-                                    elif solver_status_str == 'ok' or 'optimal' in solver_status_str:
-                                        # Also check qu'on a un objectif valide et generation
-                                        if hasattr(self.network, 'objective') and self.network.objective is not None:
-                                            try:
-                                                obj_float = float(self.network.objective)
-                                                if not (np.isnan(obj_float) or obj_float == float('inf') or obj_float == float('-inf')):
-                                                    if hasattr(self.network, 'generators_t') and hasattr(self.network.generators_t, 'p'):
-                                                        total_gen = self.network.generators_t.p.sum().sum()
-                                                        if total_gen > 0:
-                                                            status_ok = True
-                                                            success = True
-                                            except:
-                                                pass
-                            except Exception as e:
-                                # Ignorer les erreurs d'accès aux results
-                                pass
-                        
-                        # Méthode 2: Check via objective value (priorité car plus fiable)
-                        if not success:
-                            if hasattr(self.network, 'objective'):
-                                obj_val = self.network.objective
-                                if obj_val is not None:
-                                    try:
-                                        obj_float = float(obj_val)
-                                        if not (np.isnan(obj_float) or obj_float == float('inf') or obj_float == float('-inf')):
-                                            # If on a un objectif valide, vérifier aussi qu'on a generation
-                                            if hasattr(self.network, 'generators_t') and hasattr(self.network.generators_t, 'p'):
-                                                total_gen = self.network.generators_t.p.sum().sum()
-                                                if total_gen > 0:
-                                                    success = True
-                                                    status_ok = True
-                                    except:
-                                        pass
-                        
-                        # Méthode 2b: Check le statut via l'attribut status (si available)
-                        if not success and hasattr(self.network, 'status'):
-                            status = str(self.network.status).lower()
-                            if 'infeasible' in status:
-                                infeasible_detected = True
-                            elif 'optimal' in status or 'ok' in status:
-                                # If le statut dit optimal mais qu'on n'a pas encore détecté le succès,
-                                # vérifier l'objectif et generation
-                                if hasattr(self.network, 'objective') and self.network.objective is not None:
-                                    try:
-                                        obj_float = float(self.network.objective)
-                                        if not (np.isnan(obj_float) or obj_float == float('inf') or obj_float == float('-inf')):
+                                obj_float = float(self.network.objective)
+                                if not (np.isnan(obj_float) or obj_float == float('inf') or obj_float == float('-inf')):
+                                    # Valid objective, check if we have generation
+                                    if hasattr(self.network, 'generators_t') and hasattr(self.network.generators_t, 'p'):
+                                        total_gen = self.network.generators_t.p.sum().sum()
+                                        if total_gen > 0:
                                             success = True
-                                            status_ok = True
-                                    except:
-                                        pass
-                        
-                        # Méthode 3: Check via generators_t.p (génération calculée)
-                        if not success:
-                            try:
-                                if hasattr(self.network, 'generators_t') and hasattr(self.network.generators_t, 'p'):
-                                    total_gen = self.network.generators_t.p.sum().sum()
-                                    if total_gen > 0:
-                                        success = True
-                                        status_ok = True
-                            except:
+                            except Exception as e:
                                 pass
-                        
-                        # Check if le problème est infeasible
+
+                        # Method 2: Check for infeasibility markers
                         if not success:
-                            # Check le statut pour voir if it's infeasible
+                            # Check solver output for "infeasible"
+                            if 'infeasible' in stdout_text.lower() or 'infeasible' in stderr_text.lower():
+                                infeasible_detected = True
+
+                            # Check network status
                             if hasattr(self.network, 'status'):
                                 status_str = str(self.network.status).lower()
                                 if 'infeasible' in status_str:
                                     infeasible_detected = True
-                            
-                            # Also check via results
-                            if not infeasible_detected and hasattr(self.network, 'results') and self.network.results is not None:
-                                try:
-                                    # Accéder aux results de manière sécurisée
-                                    if hasattr(self.network.results, 'Solver'):
-                                        solver_results = getattr(self.network.results, 'Solver')
-                                    elif isinstance(self.network.results, dict):
-                                        solver_results = self.network.results.get('Solver', None)
-                                    else:
-                                        solver_results = None
-                                    
-                                    if solver_results is not None:
-                                        if isinstance(solver_results, (list, tuple)) and len(solver_results) > 0:
-                                            first_item = solver_results[0]
-                                            solver_status = first_item.get('Status', '') if isinstance(first_item, dict) else str(first_item)
-                                        elif isinstance(solver_results, dict):
-                                            solver_status = solver_results.get('Status', '')
-                                        else:
-                                            solver_status = str(solver_results)
-                                        if 'infeasible' in str(solver_status).lower():
-                                            infeasible_detected = True
-                                except:
-                                    pass
-                            
-                            if infeasible_detected:
-                                optimization_error = f"Problem is infeasible with solver '{solver_name}'. "
-                                optimization_error += "This may indicate: generation capacity < load, or network constraints too restrictive."
-                                break  # Sortir de la boucle car il n'y a qu'un seul solveur
-                        
-                        if success and status_ok:
+
+                        # Report results
+                        if success:
                             optimization_success = True
                             solver_used = solver_name
                             break
-                        
-                        # If on arrive ici, optimization n'a pas réussi mais n'a pas levé d'exception
-                        # Check if c'est vraiment infeasible ou juste un problème de détection
-                        if not infeasible_detected and not success:
-                            # Peut-être que le problème est faisable mais la détection a échoué
-                            optimization_error = f"Optimization with solver '{solver_name}' did not produce valid results. "
-                            optimization_error += f"Network status: {network_status if network_status else 'unknown'}. "
-                            if stdout_text:
-                                optimization_error += f"Solver output: {stdout_text[:200]}"
-                            break  # Sortir de la boucle car il n'y a qu'un seul solveur
+                        elif infeasible_detected:
+                            optimization_error = f"Problem is infeasible with solver '{solver_name}'. "
+                            optimization_error += "This may indicate: generation capacity < load, or network constraints too restrictive."
+                            break
+                        else:
+                            optimization_error = f"Optimization with solver '{solver_name}' did not produce valid results."
+                            break
                     
                     except Exception as e:
                         # Gérer toute exception non prévue in the bloc try

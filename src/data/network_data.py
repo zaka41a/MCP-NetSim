@@ -226,7 +226,7 @@ class NetworkDataGenerator:
             'generators': generators
         }
     
-    def create_renewable_profilees(self, n_hours: int = 24, seed: Optional[int] = None,
+    def create_renewable_profiles(self, n_hours: int = 24, seed: Optional[int] = None,
                                   season: str = 'summer') -> pd.DataFrame:
         """
         Generate profiles de production renouvelable réalistes (éolien et solaire)
@@ -287,7 +287,7 @@ class NetworkDataGenerator:
             'season': season
         })
     
-    def create_demand_profilee(self, n_hours: int = 24, base_demand: float = 100.0, 
+    def create_demand_profile(self, n_hours: int = 24, base_demand: float = 100.0,
                              seed: Optional[int] = None, day_type: str = 'weekday',
                              season: str = 'summer') -> pd.DataFrame:
         """
@@ -352,7 +352,7 @@ class NetworkDataGenerator:
             'season': season
         })
     
-    def create_weekly_demand_profilee(self, base_demand: float = 100.0, 
+    def create_weekly_demand_profile(self, base_demand: float = 100.0,
                                     seed: Optional[int] = None) -> pd.DataFrame:
         """
         Generate a profile de demand pour une semaine complète (7 jours × 24h = 168h)
@@ -369,20 +369,20 @@ class NetworkDataGenerator:
         
         for day_idx, day_name in enumerate(days):
             day_type = 'weekday' if day_idx < 5 else 'weekend'
-            daily_profilee = self.create_demand_profilee(
-                n_hours=24, 
+            daily_profile = self.create_demand_profile(
+                n_hours=24,
                 base_demand=base_demand,
                 seed=seed + day_idx if seed else None,
                 day_type=day_type
             )
-            daily_profilee['day'] = day_name
-            daily_profilee['day_idx'] = day_idx
-            daily_profilee['hour_of_week'] = daily_profilee['hour'] + day_idx * 24
-            all_data.append(daily_profilee)
+            daily_profile['day'] = day_name
+            daily_profile['day_idx'] = day_idx
+            daily_profile['hour_of_week'] = daily_profile['hour'] + day_idx * 24
+            all_data.append(daily_profile)
         
         return pd.concat(all_data, ignore_index=True)
     
-    def create_yearly_demand_profilee(self, base_demand: float = 100.0,
+    def create_yearly_demand_profile(self, base_demand: float = 100.0,
                                     n_days: int = 365, seed: Optional[int] = None) -> pd.DataFrame:
         """
         Generate a profile de demand annuel (365 jours)
@@ -410,17 +410,17 @@ class NetworkDataGenerator:
             
             # Type de jour (simplifié : weekday vs weekend)
             day_type = 'weekday' if day % 7 < 5 else 'weekend'
-            
-            daily_profilee = self.create_demand_profilee(
+
+            daily_profile = self.create_demand_profile(
                 n_hours=24,
                 base_demand=base_demand,
                 seed=seed + day if seed else None,
                 day_type=day_type,
                 season=season
             )
-            daily_profilee['day'] = day
-            daily_profilee['hour_of_year'] = daily_profilee['hour'] + day * 24
-            all_data.append(daily_profilee)
+            daily_profile['day'] = day
+            daily_profile['hour_of_year'] = daily_profile['hour'] + day * 24
+            all_data.append(daily_profile)
         
         return pd.concat(all_data, ignore_index=True)
     
@@ -553,35 +553,35 @@ class NetworkDataGenerator:
                                    base_demand_per_bus: float = 20.0) -> pd.DataFrame:
         """
         Create profiles de load multi-temporels (ex: 96 timesteps = 24h en pas de 15min)
-        
+
         Args:
             n_buses: Nombre de buses avec loads
             n_timesteps: Nombre de pas de temps
             base_demand_per_bus: Demande moyenne par bus
-            
+
         Returns:
             DataFrame with columns: timestep, bus_id, p_mw, q_mvar
         """
         data = []
-        
+
         for bus_id in range(1, n_buses + 1):
             bus_factor = np.random.uniform(0.7, 1.3)
-            
+
             hours = np.linspace(0, 24, n_timesteps)
-            demand_profilee = self.create_demand_profilee(n_hours=n_timesteps, 
+            demand_profile = self.create_demand_profile(n_hours=n_timesteps,
                                                         base_demand=base_demand_per_bus * bus_factor)
-            
+
             for t in range(n_timesteps):
-                p_mw = demand_profilee.loc[t, 'demand_mw']
+                p_mw = demand_profile.loc[t, 'demand_mw']
                 q_mvar = p_mw * 0.3
-                
+
                 data.append({
                     'timestep': t,
                     'bus_id': bus_id,
                     'p_mw': p_mw,
                     'q_mvar': q_mvar
                 })
-        
+
         return pd.DataFrame(data)
     
     def create_contingency_scenarios(self, network_data: Dict) -> List[Dict]:
