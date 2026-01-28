@@ -569,9 +569,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 📧 Contact & Support
 
-- **Issues**: [GitHub Issues](https://github.com/yourusername/MCP-NetSim/issues)
-- **Documentation**: See `presentation.html` for detailed explanation
-- **Email**: [Your Email]
+- **Email**: zaksab98@gmail.com
 
 ---
 
